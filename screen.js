@@ -2,7 +2,7 @@
 // Runs monthly on GitHub (.github/workflows/screen.yml). The Alpaca value desk reads the result.
 'use strict';
 const fs = require('fs'), path = require('path');
-const { CONFIG, evaluateCompany_ } = require('./rules.js');
+const { CONFIG, evaluateCompany_, checkQuarter_ } = require('./rules.js');
 
 const OUT = path.join(__dirname, 'results.json');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -43,13 +43,14 @@ async function run({ contact, get = secGet, out = OUT, log = console.log, size =
       const sub = await get('https://data.sec.gov/submissions/CIK' + c.cik + '.json', contact);
       const facts = await get('https://data.sec.gov/api/xbrl/companyfacts/CIK' + c.cik + '.json', contact);
       r = evaluateCompany_(facts, Number(sub.sic), null, CONFIG.SCREEN);
+      if (r.verdict !== 'SKIP') r.q = checkQuarter_(facts, CONFIG.QUARTER, Date.now());
       r.sic = sub.sicDescription || ''; r.sicCode = Number(sub.sic) || '';
     } catch (e) {
       if (e.blocked) throw e;                                // blocked: stop, do not keep knocking
       if (!e.notFound) errors++;
       r = { verdict: 'SKIP', m: {}, reasons: [e.notFound ? 'No SEC financial data (usually a foreign company traded over the counter)' : 'Could not read SEC data: ' + e.message] };
     }
-    results.push({ ticker: c.ticker, name: c.name, verdict: r.verdict, reasons: r.reasons, trap: !!r.trap, sic: r.sic || '', sicCode: r.sicCode || '', m: r.m || {} });
+    results.push({ ticker: c.ticker, name: c.name, verdict: r.verdict, reasons: r.reasons, trap: !!r.trap, sic: r.sic || '', sicCode: r.sicCode || '', m: r.m || {}, q: r.q || null });
     if (results.length % 50 === 0) log(results.length + ' of ' + list.length + ' checked');
   }
   if (errors > list.length * 0.05) throw new Error(errors + ' of ' + list.length + ' companies could not be read. Keeping the previous results.');
@@ -58,6 +59,8 @@ async function run({ contact, get = secGet, out = OUT, log = console.log, size =
   const everPassed = [...new Set((old.everPassed || []).concat(results.filter(r => r.verdict === 'PASS').map(r => r.ticker)))].sort();
   fs.writeFileSync(out, JSON.stringify({ format: 1, finished: Date.now(), count: results.length, everPassed, results }, null, 1));
   log('Done: ' + n('PASS') + ' passed, ' + n('NEAR') + ' near misses, ' + n('FAIL') + ' failed, ' + n('SKIP') + ' skipped, ' + errors + ' read errors.');
+  const pq = s => results.filter(r => r.verdict === 'PASS' && r.q && r.q.status === s).map(r => r.ticker);
+  log('Latest quarter, of those that passed: OK ' + pq('OK').length + '. Warning: ' + (pq('WARN').join(', ') || 'none') + '. Unknown: ' + (pq('UNKNOWN').join(', ') || 'none') + '.');
   log('Passed: ' + results.filter(r => r.verdict === 'PASS').map(r => r.ticker).join(', '));
 }
 

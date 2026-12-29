@@ -7,6 +7,8 @@ free SEC annual-report data, and saves the outcome in `results.json`. The Alpaca
 - **Run it now:** Actions > Monthly value screen > Run workflow (10 to 20 minutes).
 - **One-time setup:** Settings > Secrets and variables > Actions > New repository secret, named
   `SEC_CONTACT`, holding an email address. The SEC asks automated tools to identify themselves.
+- **Latest-quarter check:** each company's last two reported quarters are compared with a year earlier.
+  A warning blocks new buys. It never causes a sale.
 - **Add companies:** `extra_tickers.txt`, one ticker per line.
 - **Change the rules:** `rules.js`.
 
