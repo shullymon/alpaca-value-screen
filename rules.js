@@ -41,6 +41,16 @@ const CONFIG = {
 
     // 7. Commodity producers: profits follow commodity prices, so 10 good years can be one boom
     CYCLICAL_SIC: [[1000, 1499], [2900, 2999], [3310, 3399]]   // mining, oil and gas, refining, steel and metals
+  },
+
+  // Latest-quarter check. A warning here blocks new buys only; it never causes a sale.
+  // It looks at the last two reported quarters together against the same two a year earlier.
+  QUARTER: {
+    MIN_SALES_GROWTH: 0.03,       // same floor as the 5-year sales rule
+    MAX_MARGIN_DROP: 0.02,        // operating or gross margin down more than 2 points
+    MAX_PROFIT_DROP: 0.10,        // operating profit down more than 10%
+    MAX_NET_DEBT_TO_FCF: 3.0,     // same limit as the annual rule, on the latest balance sheet
+    MAX_AGE_DAYS: 200             // the latest quarter must have ended this recently
   }
 };
 
@@ -264,4 +274,128 @@ function evaluateCompany_(facts, sic, asOf, R) {
   return res;
 }
 
-module.exports = { CONFIG, evaluateCompany_, series_ };
+// ---------------------------------------------------------------- latest-quarter check
+
+const dayMs_ = 864e5;
+const days_ = (a, b) => (Date.parse(b) - Date.parse(a)) / dayMs_;
+
+/** Every reported amount for one tag, from 10-Q and 10-K filings; the latest filing wins. */
+function entries_(facts, tag) {
+  const f = ((facts.facts || {})['us-gaap'] || {})[tag];
+  if (!f || !f.units) return [];
+  const unit = f.units.USD || f.units.shares || [], best = {};
+  unit.forEach(e => {
+    if (!/^10-[QK]/.test(e.form || '')) return;
+    const k = (e.start || '') + '|' + e.end;
+    if (!best[k] || e.filed > best[k].filed) best[k] = e;
+  });
+  return Object.values(best);
+}
+
+/**
+ * Single-quarter amounts for one tag: {end: {val, days}}. Uses the reported quarter when there is
+ * one; otherwise subtracts year-to-date totals (companies rarely report the fourth quarter alone).
+ */
+function quarters_(facts, tag) {
+  const es = entries_(facts, tag).filter(e => e.start), out = {};
+  es.forEach(e => { const d = days_(e.start, e.end); if (d >= 75 && d <= 120) out[e.end] = { val: e.val, days: d }; });
+  es.forEach(e => {
+    if (out[e.end] || days_(e.start, e.end) <= 120) return;
+    const prev = es.filter(x => x.start === e.start && days_(x.end, e.end) >= 75 && days_(x.end, e.end) <= 120)[0];
+    if (prev) out[e.end] = { val: e.val - prev.val, days: days_(prev.end, e.end) };
+  });
+  return out;
+}
+
+/** The last two quarters and the same two a year earlier, always from one tag so they compare fairly. */
+function twoQuarters_(facts, tags) {
+  let best = null;
+  tags.forEach(tag => {
+    const q = quarters_(facts, tag), ends = Object.keys(q).sort();
+    const at = (target, len) => ends.find(e => Math.abs(days_(e, target)) <= 12 && Math.abs(q[e].days - len) <= 12);
+    const end = ends[ends.length - 1];
+    if (!end || (best && best.end >= end)) return;
+    const back = (e, n) => new Date(Date.parse(e) - n * dayMs_).toISOString().slice(0, 10);
+    const e2 = ends.filter(e => e < end && Math.abs(days_(e, end) - q[end].days) <= 12)[0];
+    if (!e2) return;
+    const p1 = at(back(end, 364), q[end].days), p2 = at(back(e2, 364), q[e2].days);
+    if (!p1 || !p2) return;
+    best = { end, e2, p1, p2, now: q[end].val + q[e2].val, then: q[p1].val + q[p2].val, tag };
+  });
+  return best;
+}
+
+/** Trailing 12 months for one tag list: the last year plus this year to date minus last year to date. */
+function trailing12_(facts, tags) {
+  let best = null;
+  tags.forEach(tag => {
+    const es = entries_(facts, tag).filter(e => e.start), len = e => days_(e.start, e.end);
+    const latest = es.reduce((a, e) => !a || e.end > a.end || (e.end === a.end && len(e) > len(a)) ? e : a, null);
+    if (!latest || (best && best.end >= latest.end)) return;
+    if (len(latest) >= 350 && len(latest) <= 380) { best = { end: latest.end, val: latest.val }; return; }
+    const year = es.find(e => len(e) >= 350 && len(e) <= 380 && Math.abs(days_(e.end, latest.start)) <= 5);
+    const old = es.find(e => Math.abs(days_(e.end, latest.end) - 364) <= 12 && Math.abs(len(e) - len(latest)) <= 12);
+    if (year && old) best = { end: latest.end, val: year.val + latest.val - old.val };
+  });
+  return best;
+}
+
+/** Newest balance-sheet amount for a tag list. */
+function latestBalance_(facts, tags, end) {
+  for (const tag of tags) {
+    const e = entries_(facts, tag).find(x => !x.start && x.end === end);
+    if (e) return e.val;
+  }
+  return null;
+}
+
+/** Warning signs in the newest quarterly reports. status: OK, WARN, or UNKNOWN (data missing). */
+function checkQuarter_(facts, Q, now) {
+  const out = { status: 'UNKNOWN', end: '', reasons: [] };
+  const rev = twoQuarters_(facts, TAGS_.rev);
+  if (!rev || !(rev.then > 0) || !(rev.now > 0)) { out.reasons.push('Quarterly sales could not be read'); return out; }
+  out.end = rev.end;
+  const age = (now - Date.parse(rev.end)) / dayMs_;
+  if (age > Q.MAX_AGE_DAYS) { out.reasons.push('No quarterly report in the last ' + Q.MAX_AGE_DAYS + ' days (latest quarter ended ' + rev.end + ')'); return out; }
+  const warn = [];
+  out.salesGrowth = rev.now / rev.then - 1;
+  if (out.salesGrowth < Q.MIN_SALES_GROWTH) warn.push((out.salesGrowth < 0 ? 'Sales fell ' + pct_(-out.salesGrowth) : 'Sales grew only ' + pct_(out.salesGrowth)) + ' over the last two quarters (min ' + pct_(Q.MIN_SALES_GROWTH) + ')');
+
+  const same = x => x && x.end === rev.end && x.e2 === rev.e2 && x.p1 === rev.p1 && x.p2 === rev.p2;
+  let op = twoQuarters_(facts, TAGS_.op);
+  if (!same(op)) op = twoQuarters_(facts, TAGS_.pretax);
+  if (!same(op)) { out.reasons.push('Quarterly operating profit could not be read'); if (!warn.length) return out; }
+  else {
+    out.margin = op.now / rev.now; out.marginChange = out.margin - op.then / rev.then;
+    if (op.now <= 0) warn.push('Operating loss over the last two quarters');
+    else {
+      if (out.marginChange < -Q.MAX_MARGIN_DROP) warn.push('Operating margin fell to ' + pct_(out.margin) + ' from ' + pct_(op.then / rev.then) + ' a year earlier');
+      if (op.then > 0) { out.profitGrowth = op.now / op.then - 1; if (out.profitGrowth < -Q.MAX_PROFIT_DROP) warn.push('Operating profit fell ' + pct_(-out.profitGrowth) + ' over the last two quarters'); }
+    }
+  }
+  const gp = twoQuarters_(facts, TAGS_.gp), cg = twoQuarters_(facts, TAGS_.cogs);
+  const gm = same(gp) ? [gp.now / rev.now, gp.then / rev.then] : same(cg) ? [1 - cg.now / rev.now, 1 - cg.then / rev.then] : null;
+  if (gm) { out.grossChange = gm[0] - gm[1]; if (out.grossChange < -Q.MAX_MARGIN_DROP) warn.push('Gross margin fell to ' + pct_(gm[0]) + ' from ' + pct_(gm[1]) + ' a year earlier'); }
+
+  const cfo = trailing12_(facts, TAGS_.cfo), capex = trailing12_(facts, TAGS_.capex);
+  if (cfo && cfo.end === rev.end) {
+    const fcf = cfo.val - (capex && capex.end === rev.end ? capex.val : 0);
+    out.fcf12 = fcf;
+    if (fcf <= 0) warn.push('Free cash flow was negative over the last 12 months');
+    else {
+      const b = k => latestBalance_(facts, TAGS_[k], rev.end);
+      let debt = b('ltd');
+      if (debt == null && (b('ltdNon') != null || b('ltdCur') != null)) debt = (b('ltdNon') || 0) + (b('ltdCur') || 0);
+      if (debt != null) {
+        const net = debt + (b('std') || 0) - (b('cash') || 0) - (b('sti') || 0);
+        out.netDebtFcf = net / fcf;
+        if (out.netDebtFcf > Q.MAX_NET_DEBT_TO_FCF) warn.push('Net debt is now ' + out.netDebtFcf.toFixed(1) + ' years of free cash flow (max ' + Q.MAX_NET_DEBT_TO_FCF + ')');
+      }
+    }
+  }
+  out.status = warn.length ? 'WARN' : 'OK';
+  out.reasons = warn.concat(out.reasons);
+  return out;
+}
+
+module.exports = { CONFIG, evaluateCompany_, series_, checkQuarter_, quarters_, trailing12_ };

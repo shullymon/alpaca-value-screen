@@ -3,6 +3,8 @@ on:
   schedule:
     - cron: '23 10 2 * *'      # 2nd of each month, early morning Pacific
   workflow_dispatch:            # adds the "Run workflow" button
+  push:                         # also re-screens whenever the rules change
+    paths: [rules.js, screen.js, extra_tickers.txt]
 permissions:
   contents: write
 concurrency:
