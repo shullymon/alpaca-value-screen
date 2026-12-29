@@ -1,0 +1,26 @@
+name: Monthly value screen
+on:
+  schedule:
+    - cron: '23 10 2 * *'      # 2nd of each month, early morning Pacific
+  workflow_dispatch:            # adds the "Run workflow" button
+permissions:
+  contents: write
+concurrency:
+  group: screen
+jobs:
+  screen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - name: Screen companies
+        run: node screen.js
+        env:
+          SEC_CONTACT: ${{ secrets.SEC_CONTACT }}
+      - name: Save results
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add results.json
+          git commit -m "Monthly screen results"
+          git push

@@ -1,0 +1,1 @@
+# Extra companies to screen, one ticker per line. The 400 largest are always included.
