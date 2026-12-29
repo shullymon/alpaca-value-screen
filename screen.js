@@ -33,7 +33,7 @@ async function run({ contact, get = secGet, out = OUT, log = console.log, size =
   const seen = {}, list = [];
   const add = r => { if (r && !seen[r.cik_str]) { seen[r.cik_str] = 1; list.push({ ticker: r.ticker, name: r.title, cik: String(r.cik_str).padStart(10, '0') }); } };
   rows.slice(0, size).forEach(add);
-  // Always re-check anything that ever passed: the desk may still own it after it leaves the top 400.
+  // Always re-check anything that ever passed: the desk may still own it after it leaves the top group.
   extras.concat(old.everPassed || []).forEach(t => add(rows.find(r => r.ticker === t)));
 
   const results = []; let errors = 0;

@@ -1,10 +1,10 @@
 # Alpaca value screen
 
-Once a month this checks the 400 largest US companies against the value desk's quality rules, using
+Once a month this checks the 1,000 largest US companies against the value desk's quality rules, using
 free SEC annual-report data, and saves the outcome in `results.json`. The Alpaca value desk
 (Google Apps Script) reads that file. Google's servers cannot reach the SEC directly.
 
-- **Run it now:** Actions > Monthly value screen > Run workflow (about 10 minutes).
+- **Run it now:** Actions > Monthly value screen > Run workflow (10 to 20 minutes).
 - **One-time setup:** Settings > Secrets and variables > Actions > New repository secret, named
   `SEC_CONTACT`, holding an email address. The SEC asks automated tools to identify themselves.
 - **Add companies:** `extra_tickers.txt`, one ticker per line.

@@ -2,7 +2,7 @@
 'use strict';
 
 const CONFIG = {
-  UNIVERSE_SIZE: 400,        // largest US-listed companies by market value, from the SEC list
+  UNIVERSE_SIZE: 1000,       // largest US-listed companies by market value, from the SEC list
 
   SCREEN: {
     MIN_YEARS: 7,            // need at least 7 annual reports; 10 is used when available
